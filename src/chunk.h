@@ -6,7 +6,12 @@
 
 typedef enum {
 	OP_CONSTANT,
-	OP_RETURN
+	OP_RETURN,
+	OP_ADD,
+	OP_SUB,
+	OP_MUL,
+	OP_DIV,
+	OP_NEG,
 } OpCode;
 
 typedef struct {
