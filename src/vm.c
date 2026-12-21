@@ -1,23 +1,52 @@
 
+#include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 
 #include "common.h"
 #include "debug.h"
 #include "vm.h"
+#include "compiler.h"
 
 #define READ_BYTE() (*vm.ip++)
 #define READ_CONSTANT() (vm.chunk->constants.values[READ_BYTE()])
-#define BINARY_OP(op) \
+#define BINARY_OP(valueType, op) \
 	do { \
-		double b = pop(); \
-		double a = pop(); \
-		push(a op b); \
- 	} while (false)
+		if (!IS_NUM(peek(0)) || !IS_NUM(peek(1))) { \
+			runtimeError("Operands must be numbers."); \
+			return INTERPRET_RUNTIME_ERROR; \
+		} \
+		double b = AS_NUM(pop()); \
+		double a = AS_NUM(pop()); \
+		push(valueType(a op b)); \
+	} while (false)
+
 
 VM vm;
 
 static void resetStack(void) {
 	vm.stackTop = vm.stack;
+}
+
+static void runtimeError(const char* format, ...) {
+	va_list args;
+	va_start(args, format);
+	vfprintf(stderr, format, args);
+	va_end(args);
+	fputs("\n", stderr);
+
+	size_t instruction = vm.ip - vm.chunk->code - 1;
+	int line = vm.chunk->lines[instruction];
+	fprintf(stderr, "[line %d] in script\n", line);
+	resetStack();
+}
+
+static Value peek(int distance) {
+	return vm.stackTop[-1 - distance];
+}
+
+static bool isFalsey(Value value) {
+	return IS_NIL(value) || (IS_BOOL(value) && !AS_BOOL(value));
 }
 
 static InterpretResult run(void) {
@@ -39,20 +68,56 @@ static InterpretResult run(void) {
 			case OP_CONSTANT: {
 				push(READ_CONSTANT());
 			} break;
-			case OP_NEG: {
-				push(-pop());
+			case OP_NIL: {
+				push(NIL_VAL);
+			} break;
+			case OP_TRUE: {
+				push(BOOL_VAL(true));
+			} break;
+			case OP_FALSE: {
+				push(BOOL_VAL(false));
+			} break;
+			case OP_EQ: {
+				Value b = pop();
+				Value a = pop();
+				push(BOOL_VAL(valuesEqual(a, b)));
+			} break;
+			case OP_GT: {
+				BINARY_OP(BOOL_VAL, >);
+			} break;
+			case OP_LT: {
+				BINARY_OP(BOOL_VAL, <);
 			} break;
 			case OP_ADD: {
-				BINARY_OP(+);
+				BINARY_OP(NUM_VAL, +);
 			} break;
 			case OP_SUB: {
-				BINARY_OP(-);
+				BINARY_OP(NUM_VAL, -);
 			} break;
 			case OP_MUL: {
-				BINARY_OP(*);
+				BINARY_OP(NUM_VAL, *);
 			} break;
 			case OP_DIV: {
-				BINARY_OP(/);
+				BINARY_OP(NUM_VAL, /);
+			} break;
+			case OP_MOD: {
+				if (!IS_NUM(peek(0)) || !IS_NUM(peek(1))) {
+					runtimeError("Operands must be numbers.");
+					return INTERPRET_RUNTIME_ERROR;
+				}
+				double b = AS_NUM(pop());
+				double a = AS_NUM(pop());
+				push(NUM_VAL(fmod(a, b)));
+			} break;
+			case OP_NOT: {
+				push(BOOL_VAL(isFalsey(pop())));
+			} break;
+			case OP_NEG: {
+				if (!IS_NUM(peek(0))) {
+					runtimeError("Operand must be a number.");
+					return INTERPRET_RUNTIME_ERROR;
+				}
+				push(NUM_VAL(-AS_NUM(pop())));
 			} break;
 			case OP_RETURN: {
 				printValue(pop());
@@ -83,8 +148,21 @@ Value pop(void) {
 	return *vm.stackTop;
 }
 
-InterpretResult interpret(Chunk* chunk) {
-	vm.chunk = chunk;
+InterpretResult interpret(const char* source) {
+	Chunk chunk;
+	initChunk(&chunk);
+
+	if (!compile(source, &chunk)) {
+		freeChunk(&chunk);
+		return INTERPRET_COMPILE_ERROR;
+	}
+
+	vm.chunk = &chunk;
 	vm.ip = vm.chunk->code;
-	return run();
+
+	InterpretResult result = run();
+
+	freeChunk(&chunk);
+	return result;
 }
+

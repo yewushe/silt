@@ -1,40 +1,10 @@
 
 #include "common.h"
-#include "chunk.h"
-#include "debug.h"
 #include "vm.h"
 
 int main(void) {
 	initVM();
-
-	Chunk chunk;
-	initChunk(&chunk);
-
-	int constant = addConstant(&chunk, 1.2);
-	writeChunk(&chunk, OP_CONSTANT, 123);
-	writeChunk(&chunk, constant, 123);
-
-	constant = addConstant(&chunk, 3.4);
-	writeChunk(&chunk, OP_CONSTANT, 123);
-	writeChunk(&chunk, constant, 123);
-
-	writeChunk(&chunk, OP_ADD, 123);
-
-	constant = addConstant(&chunk, 5.6);
-	writeChunk(&chunk, OP_CONSTANT, 123);
-	writeChunk(&chunk, constant, 123);
-
-	writeChunk(&chunk, OP_DIV, 123);
-
-	writeChunk(&chunk, OP_NEG, 123);
-	writeChunk(&chunk, OP_RETURN, 123);
-
-	interpret(&chunk);
-
-
-	disassembleChunk(&chunk, "test chunk");
+	interpret("!(5 - 4 > 3 * 2 == !nil)");
 	freeVM();
-	freeChunk(&chunk);
-
 	return 0;
 }

@@ -9,8 +9,8 @@ void run_chunk_tests(void) {
     assert(chunk.code == NULL);
     assert(chunk.lines == NULL);
 
-    int c0 = addConstant(&chunk, 42.5);
-    int c1 = addConstant(&chunk, 99.25);
+    int c0 = addConstant(&chunk, NUM_VAL(42.5));
+    int c1 = addConstant(&chunk, NUM_VAL(99.25));
     assert(c0 == 0);
     assert(c1 == 1);
 

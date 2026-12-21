@@ -5,76 +5,52 @@
 void run_vm_tests(void) {
     initVM();
 
-    push(10.0);
-    push(20.0);
-    assert(approxEqual(pop(), 20.0));
-    assert(approxEqual(pop(), 10.0));
+    // Direct stack push/pop checktest_compiler
+    push(NUM_VAL(10.0));
+    push(NUM_VAL(20.0));
+    assert(approxEqual(AS_NUM(pop()), 20.0));
+    assert(approxEqual(AS_NUM(pop()), 10.0));
 
     char output[4096];
 
-    // Subtraction order: 10 - 3 = 7
-    {
-        Chunk chunk;
-        initChunk(&chunk);
-        int a = addConstant(&chunk, 10.0);
-        int b = addConstant(&chunk, 3.0);
-        writeChunk(&chunk, OP_CONSTANT, 1);
-        writeChunk(&chunk, (uint8_t)a, 1);
-        writeChunk(&chunk, OP_CONSTANT, 1);
-        writeChunk(&chunk, (uint8_t)b, 1);
-        writeChunk(&chunk, OP_SUB, 1);
-        writeChunk(&chunk, OP_RETURN, 1);
+    // 1. Left-associativity & subtraction order: 10 - 3 - 2 = 5
+    assert(runAndCapture("10 - 3 - 2", output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "5") != NULL);
 
-        assert(runAndCapture(&chunk, output, sizeof(output)) == INTERPRET_OK);
-        assert(strstr(output, "7") != NULL);
-        assert(strstr(output, "-7") == NULL);
-        freeChunk(&chunk);
-    }
+    // 2. Operator precedence: 2 + 3 * 4 = 14 (not 20)
+    assert(runAndCapture("2 + 3 * 4", output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "14") != NULL);
 
-    // Division & multiplication: (20 / 4) * 3 = 15
-    {
-        Chunk chunk;
-        initChunk(&chunk);
-        int c20 = addConstant(&chunk, 20.0);
-        int c4  = addConstant(&chunk, 4.0);
-        int c3  = addConstant(&chunk, 3.0);
-        writeChunk(&chunk, OP_CONSTANT, 2);
-        writeChunk(&chunk, (uint8_t)c20, 2);
-        writeChunk(&chunk, OP_CONSTANT, 2);
-        writeChunk(&chunk, (uint8_t)c4, 2);
-        writeChunk(&chunk, OP_DIV, 2);
-        writeChunk(&chunk, OP_CONSTANT, 2);
-        writeChunk(&chunk, (uint8_t)c3, 2);
-        writeChunk(&chunk, OP_MUL, 2);
-        writeChunk(&chunk, OP_RETURN, 2);
+    // 3. Grouping & unary negation: -((1.2 + 3.4) / 5.6) = -0.821429
+    assert(runAndCapture("-((1.2 + 3.4) / 5.6)", output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "-0.821429") != NULL);
 
-        assert(runAndCapture(&chunk, output, sizeof(output)) == INTERPRET_OK);
-        assert(strstr(output, "15") != NULL);
-        freeChunk(&chunk);
-    }
+    // 4. Modulo operator: 10 % 3 = 1
+    assert(runAndCapture("10 % 3", output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "1") != NULL);
 
-    // Compound expression: -((1.2 + 3.4) / 5.6) = -0.821429
-    {
-        Chunk chunk;
-        initChunk(&chunk);
-        int c1 = addConstant(&chunk, 1.2);
-        int c2 = addConstant(&chunk, 3.4);
-        int c3 = addConstant(&chunk, 5.6);
-        writeChunk(&chunk, OP_CONSTANT, 3);
-        writeChunk(&chunk, (uint8_t)c1, 3);
-        writeChunk(&chunk, OP_CONSTANT, 3);
-        writeChunk(&chunk, (uint8_t)c2, 3);
-        writeChunk(&chunk, OP_ADD, 3);
-        writeChunk(&chunk, OP_CONSTANT, 3);
-        writeChunk(&chunk, (uint8_t)c3, 3);
-        writeChunk(&chunk, OP_DIV, 3);
-        writeChunk(&chunk, OP_NEG, 3);
-        writeChunk(&chunk, OP_RETURN, 3);
+    // 5. Complex boolean/comparison precedence: !(5 - 4 > 3 * 2 == !nil) = true
+    assert(runAndCapture("!(5 - 4 > 3 * 2 == !nil)", output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "true") != NULL);
 
-        assert(runAndCapture(&chunk, output, sizeof(output)) == INTERPRET_OK);
-        assert(strstr(output, "-0.821429") != NULL);
-        freeChunk(&chunk);
-    }
+    // 6. Desugared comparisons (!=, <=, >=)
+    assert(runAndCapture("3 <= 3", output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "true") != NULL);
+
+    assert(runAndCapture("4 >= 5", output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "false") != NULL);
+
+    assert(runAndCapture("1 != 2", output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "true") != NULL);
+
+    // 7. Compile error: syntax error -> INTERPRET_COMPILE_ERROR
+    assert(runAndCapture("(1 + 2", output, sizeof(output)) == INTERPRET_COMPILE_ERROR);
+    assert(runAndCapture("1 + * 2", output, sizeof(output)) == INTERPRET_COMPILE_ERROR);
+
+    // 8. Runtime type errors -> INTERPRET_RUNTIME_ERROR
+    assert(runAndCapture("-true", output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
+    assert(runAndCapture("1 + nil", output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
+    assert(runAndCapture("true > 1", output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
 
     freeVM();
     printf("[PASS] vm.c\n");

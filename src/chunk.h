@@ -12,6 +12,14 @@ typedef enum {
 	OP_MUL,
 	OP_DIV,
 	OP_NEG,
+	OP_NIL,
+	OP_TRUE,
+	OP_FALSE,
+	OP_NOT,
+	OP_EQ,
+	OP_LT,
+	OP_GT,
+	OP_MOD,
 } OpCode;
 
 typedef struct {

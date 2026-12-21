@@ -23,6 +23,6 @@ void initVM(void);
 void freeVM(void);
 void push(Value value);
 Value pop(void);
-InterpretResult interpret(Chunk* chunk);
+InterpretResult interpret(const char* source);
 
 #endif // VM_H
