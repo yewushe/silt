@@ -58,6 +58,31 @@ int disassembleInstruction(Chunk* chunk, int offset) {
 		case OP_NEG: {
 			return simpleInstruction("OP_NEG", offset);
 		} break;
+		case OP_NIL: {
+			return simpleInstruction("OP_NIL", offset);
+		} break;
+		case OP_TRUE: {
+			return simpleInstruction("OP_TRUE", offset);
+		} break;
+		case OP_FALSE: {
+			return simpleInstruction("OP_FALSE", offset);
+		} break;
+		case OP_NOT: {
+			return simpleInstruction("OP_NOT", offset);
+		} break;
+		case OP_EQ: {
+			return simpleInstruction("OP_EQ", offset);
+		} break;
+		case OP_LT: {
+			return simpleInstruction("OP_LT", offset);
+		} break;
+		case OP_GT: {
+			return simpleInstruction("OP_GT", offset);
+		} break;
+		case OP_MOD: {
+			return simpleInstruction("OP_MOD", offset);
+		} break;
+
 		default: {
 			printf("Unknown opcode %d\n", instruction);
 		}

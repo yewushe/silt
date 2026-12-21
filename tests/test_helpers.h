@@ -1,6 +1,8 @@
 #ifndef TEST_HELPERS_H
 #define TEST_HELPERS_H
 
+#define _POSIX_C_SOURCE 200809L
+
 #include <assert.h>
 #include <math.h>
 #include <stdbool.h>
@@ -14,7 +16,7 @@ static inline bool approxEqual(double a, double b) {
     return fabs(a - b) < 1e-6;
 }
 
-static inline InterpretResult runAndCapture(Chunk* chunk, char* outBuf, size_t bufSize) {
+static inline InterpretResult runAndCapture(const char* source, char* outBuf, size_t bufSize) {
     fflush(stdout);
     FILE* tmp = tmpfile();
     assert(tmp != NULL);
@@ -22,7 +24,7 @@ static inline InterpretResult runAndCapture(Chunk* chunk, char* outBuf, size_t b
     int savedStdout = dup(fileno(stdout));
     dup2(fileno(tmp), fileno(stdout));
 
-    InterpretResult res = interpret(chunk);
+    InterpretResult res = interpret(source);
 
     fflush(stdout);
     dup2(savedStdout, fileno(stdout));
@@ -40,6 +42,8 @@ void run_memory_tests(void);
 void run_value_tests(void);
 void run_chunk_tests(void);
 void run_debug_tests(void);
+void run_lexer_tests(void);
+void run_compiler_tests(void);
 void run_vm_tests(void);
 
 #endif // TEST_HELPERS_H

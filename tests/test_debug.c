@@ -5,7 +5,7 @@ void run_debug_tests(void) {
     Chunk chunk;
     initChunk(&chunk);
 
-    int c = addConstant(&chunk, 1.23);
+    int c = addConstant(&chunk, NUM_VAL(1.23));
     writeChunk(&chunk, OP_CONSTANT, 10); // offset 0..1 (2 bytes)
     writeChunk(&chunk, (uint8_t)c, 10);
     writeChunk(&chunk, OP_NEG, 10);      // offset 2 (1 byte)

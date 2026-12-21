@@ -6,7 +6,9 @@ int main(void) {
     run_chunk_tests();
     run_debug_tests();
     run_vm_tests();
-
+    run_lexer_tests();
+    run_compiler_tests();
+    
     printf("\nAll Milestone 1 & 2 tests passed!\n");
     return 0;
 }
