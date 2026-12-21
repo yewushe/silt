@@ -1,0 +1,15 @@
+build/
+*.o
+*.d
+
+silt
+silt.exe
+
+*.sltc
+
+*.dSYM/
+
+.vscode/
+.idea/
+*.swp
+.DS_Store
