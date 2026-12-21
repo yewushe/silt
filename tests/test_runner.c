@@ -1,0 +1,12 @@
+#include "test_helpers.h"
+
+int main(void) {
+    run_memory_tests();
+    run_value_tests();
+    run_chunk_tests();
+    run_debug_tests();
+    run_vm_tests();
+
+    printf("\nAll Milestone 1 & 2 tests passed!\n");
+    return 0;
+}

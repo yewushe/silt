@@ -4,6 +4,8 @@ build/
 
 silt
 silt.exe
+test_runner
+test_runner.exe
 
 *.sltc
 
