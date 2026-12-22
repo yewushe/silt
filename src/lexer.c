@@ -136,6 +136,7 @@ static const Keyword keywords[] = {
 	{"true",   4, TOKEN_TRUE},
 	{"var",    3, TOKEN_VAR},
 	{"while",  5, TOKEN_WHILE},
+	{"let",    3, TOKEN_LET},
 };
 
 static TokenType identifierType(void) {

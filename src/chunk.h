@@ -20,6 +20,11 @@ typedef enum {
 	OP_LT,
 	OP_GT,
 	OP_MOD,
+	OP_PRINT,
+	OP_POP,
+	OP_DEFINE_GLOBAL,
+	OP_GET_GLOBAL,
+	OP_SET_GLOBAL
 } OpCode;
 
 typedef struct {

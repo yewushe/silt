@@ -1,5 +1,6 @@
 #include "value.h"
 #include "memory.h"
+#include "object.h"
 #include <stdio.h>
 
 void initValueArray(ValueArray* array) {
@@ -34,6 +35,9 @@ void printValue(Value value) {
 		case VAL_NUM: {
 			printf("%g", AS_NUM(value));
 		} break;
+		case VAL_OBJ: {
+			printObject(value);
+		} break;
 	}
 }
 
@@ -51,6 +55,9 @@ bool valuesEqual(Value a, Value b) {
 		} break;
 		case VAL_NUM: {
 			return AS_NUM(a) == AS_NUM(b);
+		} break;
+		case VAL_OBJ: {
+			return AS_OBJ(a) == AS_OBJ(b);
 		} break;
 		default: {
 			return false;

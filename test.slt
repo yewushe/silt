@@ -1,0 +1,20 @@
+// Arithmetic & precedence
+print !(5 - 4 > 3 * 2 == !nil); // Expected: true
+print (10 + 5) * 2 - 4 / 2;      // Expected: 28
+print 17 % 5;                    // Expected: 2
+
+// String interning & concatenation
+let first = "Hello, ";
+let second = "Silt!";
+let combined = first + second;
+print combined;                  // Expected: Hello, Silt!
+print combined == "Hello, Silt!"; // Expected: true
+
+// Uninitialized variable defaults to nil
+let empty;
+print empty;                     // Expected: nil
+
+// Global variable reassignment
+let counter = 10;
+counter = counter * 3 + 5;
+print counter;                   // Expected: 35

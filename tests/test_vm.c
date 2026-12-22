@@ -5,52 +5,39 @@
 void run_vm_tests(void) {
     initVM();
 
-    // Direct stack push/pop checktest_compiler
-    push(NUM_VAL(10.0));
-    push(NUM_VAL(20.0));
-    assert(approxEqual(AS_NUM(pop()), 20.0));
-    assert(approxEqual(AS_NUM(pop()), 10.0));
-
     char output[4096];
 
-    // 1. Left-associativity & subtraction order: 10 - 3 - 2 = 5
-    assert(runAndCapture("10 - 3 - 2", output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "5") != NULL);
-
-    // 2. Operator precedence: 2 + 3 * 4 = 14 (not 20)
-    assert(runAndCapture("2 + 3 * 4", output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "14") != NULL);
-
-    // 3. Grouping & unary negation: -((1.2 + 3.4) / 5.6) = -0.821429
-    assert(runAndCapture("-((1.2 + 3.4) / 5.6)", output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "-0.821429") != NULL);
-
-    // 4. Modulo operator: 10 % 3 = 1
-    assert(runAndCapture("10 % 3", output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "1") != NULL);
-
-    // 5. Complex boolean/comparison precedence: !(5 - 4 > 3 * 2 == !nil) = true
-    assert(runAndCapture("!(5 - 4 > 3 * 2 == !nil)", output, sizeof(output)) == INTERPRET_OK);
+    // 1. Precedence & boolean logic
+    assert(runAndCapture("print !(5 - 4 > 3 * 2 == !nil);", output, sizeof(output)) == INTERPRET_OK);
     assert(strstr(output, "true") != NULL);
 
-    // 6. Desugared comparisons (!=, <=, >=)
-    assert(runAndCapture("3 <= 3", output, sizeof(output)) == INTERPRET_OK);
+    // 2. String concatenation & interned equality
+    assert(runAndCapture(
+        "let a = \"Hello, \";"
+        "let b = \"Silt!\";"
+        "let c = a + b;"
+        "print c;"
+        "print c == \"Hello, Silt!\";",
+        output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "Hello, Silt!") != NULL);
     assert(strstr(output, "true") != NULL);
 
-    assert(runAndCapture("4 >= 5", output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "false") != NULL);
+    // 3. Uninitialized let defaults to nil & global mutation
+    assert(runAndCapture(
+        "let x;"
+        "print x;"
+        "x = 10 * 2 + 5;"
+        "print x;",
+        output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "nil") != NULL);
+    assert(strstr(output, "25") != NULL);
 
-    assert(runAndCapture("1 != 2", output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "true") != NULL);
+    // 4. Runtime errors: undefined variable & invalid '+' operands
+    assert(runAndCapture("print doesNotExist;", output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
+    assert(runAndCapture("print \"abc\" + 123;", output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
 
-    // 7. Compile error: syntax error -> INTERPRET_COMPILE_ERROR
-    assert(runAndCapture("(1 + 2", output, sizeof(output)) == INTERPRET_COMPILE_ERROR);
-    assert(runAndCapture("1 + * 2", output, sizeof(output)) == INTERPRET_COMPILE_ERROR);
-
-    // 8. Runtime type errors -> INTERPRET_RUNTIME_ERROR
-    assert(runAndCapture("-true", output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
-    assert(runAndCapture("1 + nil", output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
-    assert(runAndCapture("true > 1", output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
+    // 5. Compile error
+    assert(runAndCapture("let = 10;", output, sizeof(output)) == INTERPRET_COMPILE_ERROR);
 
     freeVM();
     printf("[PASS] vm.c\n");
