@@ -1,7 +1,7 @@
+#include "test_helpers.h"
+
 #include <stdlib.h>
 #include <string.h>
-
-#include "test_helpers.h"
 #include "../src/memory.h"
 #include "../src/object.h"
 #include "../src/vm.h"

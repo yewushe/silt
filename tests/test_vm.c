@@ -1,5 +1,5 @@
-#include <string.h>
 #include "test_helpers.h"
+#include <string.h>
 #include "../src/vm.h"
 
 void run_vm_tests(void) {
