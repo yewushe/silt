@@ -2,14 +2,21 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "common.h"
 #include "debug.h"
 #include "vm.h"
 #include "compiler.h"
+#include "memory.h"
+#include "object.h"
 
 #define READ_BYTE() (*vm.ip++)
 #define READ_CONSTANT() (vm.chunk->constants.values[READ_BYTE()])
+#define READ_BYTE() (*vm.ip++)
+#define READ_CONSTANT() (vm.chunk->constants.values[READ_BYTE()])
+#define READ_STRING() AS_STRING(READ_CONSTANT())
+
 #define BINARY_OP(valueType, op) \
 	do { \
 		if (!IS_NUM(peek(0)) || !IS_NUM(peek(1))) { \
@@ -47,6 +54,22 @@ static Value peek(int distance) {
 
 static bool isFalsey(Value value) {
 	return IS_NIL(value) || (IS_BOOL(value) && !AS_BOOL(value));
+}
+
+static void concatenate(void) {
+	ObjString* b = AS_STRING(peek(0));
+	ObjString* a = AS_STRING(peek(1));
+
+	int length = a->length + b->length;
+	char* chars = ALLOCATE(char, length + 1);
+	memcpy(chars, a->chars, (size_t)a->length);
+	memcpy(chars + a->length, b->chars, (size_t)b->length);
+	chars[length] = '\0';
+
+	ObjString* result = takeString(chars, length);
+	pop();
+	pop();
+	push(OBJ_VAL(result));
 }
 
 static InterpretResult run(void) {
@@ -89,7 +112,16 @@ static InterpretResult run(void) {
 				BINARY_OP(BOOL_VAL, <);
 			} break;
 			case OP_ADD: {
-				BINARY_OP(NUM_VAL, +);
+				if (IS_STRING(peek(0)) && IS_STRING(peek(1))) {
+					concatenate();
+				} else if (IS_NUM(peek(0)) && IS_NUM(peek(1))) {
+					double b = AS_NUM(pop());
+					double a = AS_NUM(pop());
+					push(NUM_VAL(a + b));
+				} else {
+					runtimeError("Operands must be two numbers or two strings.");
+					return INTERPRET_RUNTIME_ERROR;
+				}
 			} break;
 			case OP_SUB: {
 				BINARY_OP(NUM_VAL, -);
@@ -119,9 +151,36 @@ static InterpretResult run(void) {
 				}
 				push(NUM_VAL(-AS_NUM(pop())));
 			} break;
-			case OP_RETURN: {
+						case OP_PRINT: {
 				printValue(pop());
 				printf("\n");
+			} break;
+			case OP_POP: {
+				pop();
+			} break;
+			case OP_DEFINE_GLOBAL: {
+				ObjString* name = READ_STRING();
+				tableSet(&vm.globals, name, peek(0));
+				pop();
+			} break;
+			case OP_GET_GLOBAL: {
+				ObjString* name = READ_STRING();
+				Value value;
+				if (!tableGet(&vm.globals, name, &value)) {
+					runtimeError("Undefined variable '%s'.", name->chars);
+					return INTERPRET_RUNTIME_ERROR;
+				}
+				push(value);
+			} break;
+			case OP_SET_GLOBAL: {
+				ObjString* name = READ_STRING();
+				if (tableSet(&vm.globals, name, peek(0))) {
+					tableDelete(&vm.globals, name);
+					runtimeError("Undefined variable '%s'.", name->chars);
+					return INTERPRET_RUNTIME_ERROR;
+				}
+			} break;
+			case OP_RETURN: {
 				return INTERPRET_OK;
 			} break;
 		}
@@ -130,12 +189,34 @@ static InterpretResult run(void) {
 
 void initVM(void) {
 	resetStack();
+	initTable(&vm.globals);
+	initTable(&vm.strings);
 	vm.chunk = NULL;
 	vm.ip = NULL;
+	vm.objects = NULL;
+}
+
+static void freeObject(Obj* object) {
+	switch (object->type) {
+		case OBJ_STRING: {
+			ObjString* string = (ObjString*)object;
+			FREE_ARRAY(char, string->chars, string->length + 1);
+			FREE(ObjString, object);
+		} break;
+	}
 }
 
 void freeVM(void) {
+	freeTable(&vm.globals);
+	freeTable(&vm.strings);
 
+	Obj* object = vm.objects;
+	while (object != NULL) {
+		Obj* next = object->next;
+		freeObject(object);
+		object = next;
+	}
+	vm.objects = NULL;
 }
 
 void push(Value value) {

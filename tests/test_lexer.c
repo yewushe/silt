@@ -1,5 +1,5 @@
-#include <string.h>
 #include "test_helpers.h"
+#include <string.h>
 #include "../src/lexer.h"
 
 static bool tokenEquals(Token tok, TokenType expectedType, const char* expectedLexeme, int expectedLine) {

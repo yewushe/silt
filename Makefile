@@ -33,7 +33,7 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
-test: CFLAGS += -g3 -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
+test: CFLAGS += -g3 -O1 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -fno-omit-frame-pointer
 test: LDFLAGS += -fsanitize=address,undefined
 test: clean $(LIB_OBJS)
 	$(CC) $(CFLAGS) $(TEST_SRCS) $(LIB_OBJS) -o $(TEST_BIN) $(LDFLAGS)
