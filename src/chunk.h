@@ -20,7 +20,6 @@ typedef enum {
 	OP_LT,
 	OP_GT,
 	OP_MOD,
-	OP_PRINT,
 	OP_POP,
 	OP_DEFINE_GLOBAL,
 	OP_GET_GLOBAL,
@@ -29,7 +28,12 @@ typedef enum {
 	OP_SET_LOCAL,
 	OP_JUMP,
 	OP_JUMP_IF_FALSE,
-	OP_LOOP
+	OP_LOOP,
+	OP_CALL,
+	OP_CLOSURE,
+	OP_GET_UPVALUE,
+	OP_SET_UPVALUE,
+	OP_CLOSE_UPVALUE
 } OpCode;
 
 typedef struct {
