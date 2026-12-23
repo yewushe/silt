@@ -55,26 +55,55 @@ typedef struct {
 typedef struct {
 	Token name;
 	int depth;
+	bool isCaptured;
 } Local;
 
-typedef struct {
+typedef enum {
+	TYPE_FUNCTION,
+	TYPE_SCRIPT
+} FunctionType;
+
+typedef struct { 
+	uint8_t index;
+	bool isLocal;
+} Upvalue;
+
+typedef struct Compiler {
+	struct Compiler* enclosing;
+	ObjFunction* function;
+	FunctionType type;
+
 	Local locals[UINT8_MAX + 1];
 	int localCount;
 	int scopeDepth;
+	Upvalue upvalues[UINT8_MAX + 1];
 } Compiler;
 
 static Parser parser;
 static Compiler* current = NULL;
-static Chunk* compilingChunk;
 
 static Chunk* currentChunk(void) {
-	return compilingChunk;
+	return &current->function->chunk;
 }
 
-static void initCompiler(Compiler* compiler) {
+static void initCompiler(Compiler* compiler, FunctionType type) {
+	compiler->enclosing = current;
+	compiler->function = NULL;
+	compiler->type = type;
 	compiler->localCount = 0;
 	compiler->scopeDepth = 0;
+	compiler->function = newFunction();
 	current = compiler;
+
+	if (type != TYPE_SCRIPT) {
+		current->function->name = copyString(parser.previous.start, parser.previous.length);
+	}
+
+	Local* local = &current->locals[current->localCount++];
+	local->depth = 0;
+	local->name.start = "";
+	local->name.length = 0;
+	local->isCaptured = false;
 }
 
 static void errorAt(Token* token, const char* message) {
@@ -146,10 +175,6 @@ static void emitBytes(uint8_t byte1, uint8_t byte2) {
 	emitByte(byte2);
 }
 
-static void emitReturn(void) {
-	emitByte(OP_RETURN);
-}
-
 static int emitJump(uint8_t instruction) {
 	emitByte(instruction);
 	emitByte(0xff);
@@ -194,13 +219,16 @@ static void emitConstant(Value value) {
 	emitBytes(OP_CONSTANT, makeConstant(value));
 }
 
-static void endCompiler(void) {
-	emitReturn();
+static ObjFunction* endCompiler(void) {
+	emitBytes(OP_NIL, OP_RETURN);
+	ObjFunction* function = current->function;
 #ifdef DEBUG_PRINT_CODE
 	if (!parser.hadError) {
-		disassembleChunk(currentChunk(), "code");
+		disassembleChunk(currentChunk(), function->name != NULL ? function->name->chars : "<script>");
 	}
 #endif
+	current = current->enclosing;
+	return function;
 }
 
 static void beginScope(void) {
@@ -209,9 +237,12 @@ static void beginScope(void) {
 
 static void endScope(void) {
 	current->scopeDepth--;
-	while (current->localCount > 0 &&
-	       current->locals[current->localCount - 1].depth > current->scopeDepth) {
-		emitByte(OP_POP);
+	while (current->localCount > 0 && current->locals[current->localCount - 1].depth > current->scopeDepth) {
+		if (current->locals[current->localCount - 1].isCaptured) {
+			emitByte(OP_CLOSE_UPVALUE);
+		} else {
+			emitByte(OP_POP);
+		}
 		current->localCount--;
 	}
 }
@@ -246,6 +277,45 @@ static int resolveLocal(Compiler* compiler, Token* name) {
 	return -1;
 }
 
+static int addUpvalue(Compiler* compiler, uint8_t index, bool isLocal) {
+	int upvalueCount = compiler->function->upvalueCount;
+
+	for (int i = 0; i < upvalueCount; i++) {
+		Upvalue* upvalue = &compiler->upvalues[i];
+		if (upvalue->index == index && upvalue->isLocal == isLocal) {
+			return i;
+		}
+	}
+
+	if (upvalueCount == UINT8_MAX + 1) {
+		error("Too many closure variables in function.");
+		return 0;
+	}
+
+	compiler->upvalues[upvalueCount].isLocal = isLocal;
+	compiler->upvalues[upvalueCount].index = index;
+	return compiler->function->upvalueCount++;
+}
+
+static int resolveUpvalue(Compiler* compiler, Token* name) {
+	if (compiler->enclosing == NULL) {
+		return -1;
+	}
+
+	int local = resolveLocal(compiler->enclosing, name);
+	if (local != -1) {
+		compiler->enclosing->locals[local].isCaptured = true;
+		return addUpvalue(compiler, (uint8_t)local, true);
+	}
+
+	int upvalue = resolveUpvalue(compiler->enclosing, name);
+	if (upvalue != -1) {
+		return addUpvalue(compiler, (uint8_t)upvalue, false);
+	}
+
+	return -1;
+}
+
 static void addLocal(Token name) {
 	if (current->localCount == UINT8_MAX + 1) {
 		error("Too many local variables in function.");
@@ -255,6 +325,7 @@ static void addLocal(Token name) {
 	Local* local = &current->locals[current->localCount++];
 	local->name = name;
 	local->depth = -1;
+	local->isCaptured = false;
 }
 
 static void declareVariable(void) {
@@ -288,6 +359,7 @@ static uint8_t parseVariable(const char* errorMessage) {
 }
 
 static void markInitialized(void) {
+	if (current->scopeDepth == 0) return;
 	current->locals[current->localCount - 1].depth = current->scopeDepth;
 }
 
@@ -302,10 +374,14 @@ static void defineVariable(uint8_t global) {
 
 static void namedVariable(Token name, bool canAssign) {
 	uint8_t getOp, setOp;
+
 	int arg = resolveLocal(current, &name);
 	if (arg != -1) {
 		getOp = OP_GET_LOCAL;
 		setOp = OP_SET_LOCAL;
+	} else if ((arg = resolveUpvalue(current, &name)) != -1) {
+		getOp = OP_GET_UPVALUE;
+		setOp = OP_SET_UPVALUE;
 	} else {
 		arg = identifierConstant(&name);
 		getOp = OP_GET_GLOBAL;
@@ -446,8 +522,29 @@ static void ternary(bool canAssign) {
 	patchJump(elseJump);
 }
 
+static uint8_t argumentList(void) {
+	uint8_t argCount = 0;
+	if (!check(TOKEN_RIGHT_PAREN)) {
+		do {
+			expression();
+			if (argCount == 255) {
+				error("Can't have more than 255 arguments.");
+			}
+			argCount++;
+		} while (match(TOKEN_COMMA));
+	}
+	consume(TOKEN_RIGHT_PAREN, "Expect ')' after arguments.");
+	return argCount;
+}
+
+static void call(bool canAssign) {
+	(void)canAssign;
+	uint8_t argCount = argumentList();
+	emitBytes(OP_CALL, argCount);
+}
+
 static ParseRule rules[] = {
-	[TOKEN_LEFT_PAREN]    = {grouping, NULL,   PREC_NONE},
+	[TOKEN_LEFT_PAREN]    = {grouping, call,   PREC_CALL},
 	[TOKEN_RIGHT_PAREN]   = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_LEFT_BRACE]    = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_RIGHT_BRACE]   = {NULL,     NULL,   PREC_NONE},
@@ -479,7 +576,6 @@ static ParseRule rules[] = {
 	[TOKEN_IF]            = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_NIL]           = {literal,  NULL,   PREC_NONE},
 	[TOKEN_OR]            = {NULL,     or_,     PREC_OR},
-	[TOKEN_PRINT]         = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_RETURN]        = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_SUPER]         = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_THIS]          = {NULL,     NULL,   PREC_NONE},
@@ -539,12 +635,6 @@ static void expressionStatement(void) {
 	emitByte(OP_POP);
 }
 
-static void printStatement(void) {
-	expression();
-	consume(TOKEN_SEMICOLON, "Expect ';' after value.");
-	emitByte(OP_PRINT);
-}
-
 static void varDeclaration(void) {
 	uint8_t global = parseVariable("Expect variable name.");
 
@@ -575,10 +665,12 @@ static void endLoop(void) {
 
 static void popLoopLocals(void) {
 	// Pop any locals declared inside blocks deeper than the loop's own scope
-	for (int i = current->localCount - 1;
-	     i >= 0 && current->locals[i].depth > currentLoop->scopeDepth;
-	     i--) {
-		emitByte(OP_POP);
+	for (int i = current->localCount - 1; i >= 0 && current->locals[i].depth > currentLoop->scopeDepth; i--) {
+		if (current->locals[current->localCount - 1].isCaptured) {
+			emitByte(OP_CLOSE_UPVALUE);
+		} else {
+			emitByte(OP_POP);
+		}
 	}
 }
 
@@ -681,10 +773,58 @@ static void forStatement(void) {
 	endScope();
 }
 
+static void function(FunctionType type) {
+	Compiler compiler;
+	initCompiler(&compiler, type);
+	beginScope();
+
+	consume(TOKEN_LEFT_PAREN, "Expect '(' after function name.");
+	if (!check(TOKEN_RIGHT_PAREN)) {
+		do {
+			current->function->arity++;
+			if (current->function->arity > 255) {
+				errorAtCurrent("Can't have more than 255 parameters.");
+			}
+			uint8_t constant = parseVariable("Expect parameter name.");
+			defineVariable(constant);
+		} while (match(TOKEN_COMMA));
+	}
+	consume(TOKEN_RIGHT_PAREN, "Expect ')' after parameters.");
+	consume(TOKEN_LEFT_BRACE, "Expect '{' before function body.");
+	block();
+
+	ObjFunction* fn = endCompiler();
+	emitBytes(OP_CLOSURE, makeConstant(OBJ_VAL(fn)));
+
+	for (int i = 0; i < fn->upvalueCount; i++) {
+		emitByte(compiler.upvalues[i].isLocal ? 1 : 0);
+		emitByte(compiler.upvalues[i].index);
+	}
+}
+
+static void funDeclaration(void) {
+	uint8_t global = parseVariable("Expect function name.");
+	markInitialized();
+	function(TYPE_FUNCTION);
+	defineVariable(global);
+}
+
+static void returnStatement(void) {
+	if (current->type == TYPE_SCRIPT) {
+		error("Can't return from top-level code.");
+	}
+
+	if (match(TOKEN_SEMICOLON)) {
+		emitBytes(OP_NIL, OP_RETURN);
+	} else {
+		expression();
+		consume(TOKEN_SEMICOLON, "Expect ';' after return value.");
+		emitByte(OP_RETURN);
+	}
+}
+
 static void statement(void) {
-	if (match(TOKEN_PRINT)) {
-		printStatement();
-	} else if (match(TOKEN_FOR)) {
+	if (match(TOKEN_FOR)) {
 		forStatement();
 	} else if (match(TOKEN_IF)) {
 		ifStatement();
@@ -698,6 +838,8 @@ static void statement(void) {
 		beginScope();
 		block();
 		endScope();
+	} else if (match(TOKEN_RETURN)) { 
+		returnStatement(); 
 	} else {
 		expressionStatement();
 	}
@@ -719,7 +861,6 @@ static void synchronize(void) {
 			case TOKEN_FOR:
 			case TOKEN_IF:
 			case TOKEN_WHILE:
-			case TOKEN_PRINT:
 			case TOKEN_RETURN:
 			return;
 			default:
@@ -731,7 +872,10 @@ static void synchronize(void) {
 }
 
 static void declaration(void) {
-	if (match(TOKEN_LET)) {
+
+	if (match(TOKEN_FUN)) { 
+		funDeclaration(); 
+	} else if (match(TOKEN_LET)) {
 		varDeclaration();
 	} else {
 		statement();
@@ -742,13 +886,11 @@ static void declaration(void) {
 	}
 }
 
-bool compile(const char* source, Chunk* chunk) {
-	Compiler compiler;
-	initCompiler(&compiler);
-
+ObjFunction* compile(const char* source) {
 	initLexer(source);
-	
-	compilingChunk = chunk;
+	Compiler compiler;
+	initCompiler(&compiler, TYPE_SCRIPT);
+
 	parser.hadError = false;
 	parser.panicMode = false;
 
@@ -756,7 +898,7 @@ bool compile(const char* source, Chunk* chunk) {
 	while (!match(TOKEN_EOF)) {
 		declaration();
 	}
-	endCompiler();
 
-	return !parser.hadError;
+	ObjFunction* function = endCompiler();
+	return parser.hadError ? NULL : function;
 }

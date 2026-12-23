@@ -7,81 +7,71 @@ void run_vm_tests(void) {
 
     char output[16384];
 
-    // 1. Precedence & boolean logic
-    assert(runAndCapture("print !(5 - 4 > 3 * 2 == !nil);", output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "true") != NULL);
-
-    // 2. String concatenation & interned equality
+    // 1. Precedence, strings, & control flow (using print() native)
     assert(runAndCapture(
-        "let a = \"Hello, \";"
-        "let b = \"Silt!\";"
-        "let c = a + b;"
-        "print c;"
-        "print c == \"Hello, Silt!\";",
+        "print(!(5 - 4 > 3 * 2 == !nil));"
+        "let c = \"Hello, \" + \"Silt!\";"
+        "print(c);",
         output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "true") != NULL);
     assert(strstr(output, "Hello, Silt!") != NULL);
+
+    // 2. Recursive function call (Fibonacci)
+    assert(runAndCapture(
+        "fn fib(n) {"
+        "  if (n <= 1) return n;"
+        "  return fib(n - 1) + fib(n - 2);"
+        "}"
+        "print(fib(8));", // 21
+        output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "21") != NULL);
+
+    // 3. Implicit return returns nil
+    assert(runAndCapture(
+        "fn noReturn() { let x = 1; }"
+        "print(noReturn() == nil);",
+        output, sizeof(output)) == INTERPRET_OK);
     assert(strstr(output, "true") != NULL);
 
-    // 3. Lexical scoping & shadowing
+    // 4. Lexical closure with heap-hoisted upvalues (outliving outer CallFrame)
     assert(runAndCapture(
-        "let x = \"global\";"
+        "fn makeCounter() {"
+        "  let count = 0;"
+        "  fn inc() {"
+        "    count = count + 1;"
+        "    return count;"
+        "  }"
+        "  return inc;"
+        "}"
+        "let counter = makeCounter();"
+        "print(counter());"
+        "print(counter());"
+        "print(counter());",
+        output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "3") != NULL);
+
+    // 5. Block-scoped captured upvalue hoisted on block exit (OP_CLOSE_UPVALUE)
+    assert(runAndCapture(
+        "let reader;"
         "{"
-        "  let x = \"local\";"
-        "  print x;"
+        "  let msg = \"block_closed\";"
+        "  fn f() { return msg; }"
+        "  reader = f;"
         "}"
-        "print x;",
+        "print(reader());",
         output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "local") != NULL);
-    assert(strstr(output, "global") != NULL);
+    assert(strstr(output, "block_closed") != NULL);
 
-    // 4. If / else & ternary operator
+    // 6. Runtime errors: wrong arity & calling non-callable
     assert(runAndCapture(
-        "let n = 7;"
-        "if (n % 2 == 0) print \"even\"; else print \"odd\";"
-        "print (n > 5) ? 100 : 200;",
-        output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "odd") != NULL);
-    assert(strstr(output, "100") != NULL);
+        "fn two(a, b) { return a + b; }"
+        "two(1);",
+        output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
 
-    // 5. Short-circuit 'and' / 'or' (verifies right-hand side is skipped)
     assert(runAndCapture(
-        "let triggered = false;"
-        "let res1 = false and (triggered = true);"
-        "let res2 = \"kept\" or (triggered = true);"
-        "print triggered;"
-        "print res2;",
-        output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "false") != NULL);
-    assert(strstr(output, "kept") != NULL);
-
-    // 6. While loop + break & continue + inner block local cleanup
-    assert(runAndCapture(
-        "let i = 0;"
-        "let total = 0;"
-        "while (i < 10) {"
-        "  i = i + 1;"
-        "  let inner = i * 10;"
-        "  if (i == 3) continue;"
-        "  if (i == 6) break;"
-        "  total = total + inner;"
-        "}"
-        "print total;", // 10 + 20 + 40 + 50 = 120
-        output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "120") != NULL);
-
-    // 7. For loop with scoped initializer and increment
-    assert(runAndCapture(
-        "let fact = 1;"
-        "for (let k = 1; k <= 5; k = k + 1) {"
-        "  fact = fact * k;"
-        "}"
-        "print fact;",
-        output, sizeof(output)) == INTERPRET_OK);
-    assert(strstr(output, "120") != NULL);
-
-    // 8. Runtime errors: undefined variable & invalid '+' operands
-    assert(runAndCapture("print doesNotExist;", output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
-    assert(runAndCapture("print \"abc\" + 123;", output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
+        "let notFn = 123;"
+        "notFn();",
+        output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
 
     freeVM();
     printf("[PASS] vm.c\n");

@@ -47,5 +47,6 @@ void run_compiler_tests(void);
 void run_vm_tests(void);
 void run_object_tests(void);
 void run_table_tests(void);
+void run_natives_tests(void);
 
 #endif // TEST_HELPERS_H

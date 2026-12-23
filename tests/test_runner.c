@@ -10,6 +10,7 @@ int main(void) {
     run_compiler_tests();
     run_object_tests();
     run_table_tests();
+    run_natives_tests();
     
     printf("\nAll tests passed!\n");
     return 0;

@@ -41,8 +41,8 @@ void run_lexer_tests(void) {
     // 2. Keywords vs. identifiers & line counting
     {
         const char* src =
-            "and class else false for fun if nil or\n"
-            "print return super this true var while\n"
+            "and class else false for fn if nil or\n"
+            "return super this true var while\n"
             "foo_bar _baz123 android true_story";
         initLexer(src);
 
@@ -55,7 +55,6 @@ void run_lexer_tests(void) {
         assert(scanToken().type == TOKEN_IF);
         assert(scanToken().type == TOKEN_NIL);
         assert(scanToken().type == TOKEN_OR);
-        assert(scanToken().type == TOKEN_PRINT);
         assert(scanToken().type == TOKEN_RETURN);
         assert(scanToken().type == TOKEN_SUPER);
         assert(scanToken().type == TOKEN_THIS);
