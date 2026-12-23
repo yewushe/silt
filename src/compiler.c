@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "common.h"
 #include "compiler.h"
@@ -9,6 +10,18 @@
 #ifdef DEBUG_PRINT_CODE
 #include "debug.h"
 #endif
+
+#define MAX_BREAKS 64
+
+typedef struct LoopContext {
+	struct LoopContext* enclosing;
+	int loopStart;      // Bytecode offset where 'continue' jumps back to
+	int scopeDepth;     // Scope depth when the loop started
+	int breaks[MAX_BREAKS];
+	int breakCount;
+} LoopContext;
+
+static LoopContext* currentLoop = NULL;
 
 typedef struct {
 	Token current;
@@ -39,11 +52,29 @@ typedef struct {
 	Precedence precedence;
 } ParseRule;
 
+typedef struct {
+	Token name;
+	int depth;
+} Local;
+
+typedef struct {
+	Local locals[UINT8_MAX + 1];
+	int localCount;
+	int scopeDepth;
+} Compiler;
+
 static Parser parser;
+static Compiler* current = NULL;
 static Chunk* compilingChunk;
 
 static Chunk* currentChunk(void) {
 	return compilingChunk;
+}
+
+static void initCompiler(Compiler* compiler) {
+	compiler->localCount = 0;
+	compiler->scopeDepth = 0;
+	current = compiler;
 }
 
 static void errorAt(Token* token, const char* message) {
@@ -94,8 +125,12 @@ static void consume(TokenType type, const char* message) {
 	errorAtCurrent(message);
 }
 
+static bool check(TokenType type) {
+	return parser.current.type == type;
+}
+
 static bool match(TokenType type) {
-	if (parser.current.type != type) {
+	if (!check(type)) {
 		return false;
 	}
 	advance();
@@ -113,6 +148,37 @@ static void emitBytes(uint8_t byte1, uint8_t byte2) {
 
 static void emitReturn(void) {
 	emitByte(OP_RETURN);
+}
+
+static int emitJump(uint8_t instruction) {
+	emitByte(instruction);
+	emitByte(0xff);
+	emitByte(0xff);
+	return currentChunk()->count - 2;
+}
+
+static void patchJump(int offset) {
+	// -2 to adjust for the bytecode for the jump offset itself
+	int jump = currentChunk()->count - offset - 2;
+
+	if (jump > UINT16_MAX) {
+		error("Too much code to jump over.");
+	}
+
+	currentChunk()->code[offset] = (uint8_t)((jump >> 8) & 0xff);
+	currentChunk()->code[offset + 1] = (uint8_t)(jump & 0xff);
+}
+
+static void emitLoop(int loopStart) {
+	emitByte(OP_LOOP);
+
+	int offset = currentChunk()->count - loopStart + 2;
+	if (offset > UINT16_MAX) {
+		error("Loop body too large.");
+	}
+
+	emitByte((uint8_t)((offset >> 8) & 0xff));
+	emitByte((uint8_t)(offset & 0xff));
 }
 
 static uint8_t makeConstant(Value value) {
@@ -137,6 +203,19 @@ static void endCompiler(void) {
 #endif
 }
 
+static void beginScope(void) {
+	current->scopeDepth++;
+}
+
+static void endScope(void) {
+	current->scopeDepth--;
+	while (current->localCount > 0 &&
+	       current->locals[current->localCount - 1].depth > current->scopeDepth) {
+		emitByte(OP_POP);
+		current->localCount--;
+	}
+}
+
 static void expression(void);
 static void statement(void);
 static void declaration(void);
@@ -147,23 +226,97 @@ static uint8_t identifierConstant(Token* name) {
 	return makeConstant(OBJ_VAL(copyString(name->start, name->length)));
 }
 
+static bool identifiersEqual(Token* a, Token* b) {
+	if (a->length != b->length) {
+		return false;
+	}
+	return memcmp(a->start, b->start, (size_t)a->length) == 0;
+}
+
+static int resolveLocal(Compiler* compiler, Token* name) {
+	for (int i = compiler->localCount - 1; i >= 0; i--) {
+		Local* local = &compiler->locals[i];
+		if (identifiersEqual(name, &local->name)) {
+			if (local->depth == -1) {
+				error("Can't read local variable in its own initializer.");
+			}
+			return i;
+		}
+	}
+	return -1;
+}
+
+static void addLocal(Token name) {
+	if (current->localCount == UINT8_MAX + 1) {
+		error("Too many local variables in function.");
+		return;
+	}
+
+	Local* local = &current->locals[current->localCount++];
+	local->name = name;
+	local->depth = -1;
+}
+
+static void declareVariable(void) {
+	if (current->scopeDepth == 0) {
+		return;
+	}
+
+	Token* name = &parser.previous;
+	for (int i = current->localCount - 1; i >= 0; i--) {
+		Local* local = &current->locals[i];
+		if (local->depth != -1 && local->depth < current->scopeDepth) {
+			break;
+		}
+		if (identifiersEqual(name, &local->name)) {
+			error("Already a variable with this name in this scope.");
+		}
+	}
+
+	addLocal(*name);
+}
+
 static uint8_t parseVariable(const char* errorMessage) {
 	consume(TOKEN_IDENTIFIER, errorMessage);
+
+	declareVariable();
+	if (current->scopeDepth > 0) {
+		return 0;
+	}
+
 	return identifierConstant(&parser.previous);
 }
 
+static void markInitialized(void) {
+	current->locals[current->localCount - 1].depth = current->scopeDepth;
+}
+
 static void defineVariable(uint8_t global) {
+	if (current->scopeDepth > 0) {
+		markInitialized();
+		return;
+	}
+
 	emitBytes(OP_DEFINE_GLOBAL, global);
 }
 
 static void namedVariable(Token name, bool canAssign) {
-	uint8_t arg = identifierConstant(&name);
+	uint8_t getOp, setOp;
+	int arg = resolveLocal(current, &name);
+	if (arg != -1) {
+		getOp = OP_GET_LOCAL;
+		setOp = OP_SET_LOCAL;
+	} else {
+		arg = identifierConstant(&name);
+		getOp = OP_GET_GLOBAL;
+		setOp = OP_SET_GLOBAL;
+	}
 
 	if (canAssign && match(TOKEN_EQUAL)) {
 		expression();
-		emitBytes(OP_SET_GLOBAL, arg);
+		emitBytes(setOp, (uint8_t)arg);
 	} else {
-		emitBytes(OP_GET_GLOBAL, arg);
+		emitBytes(getOp, (uint8_t)arg);
 	}
 }
 
@@ -235,6 +388,64 @@ static void unary(bool canAssign) {
 	}
 }
 
+static void ifStatement(void) {
+	consume(TOKEN_LEFT_PAREN, "Expect '(' after 'if'.");
+	expression();
+	consume(TOKEN_RIGHT_PAREN, "Expect ')' after condition.");
+
+	int thenJump = emitJump(OP_JUMP_IF_FALSE);
+	emitByte(OP_POP);
+	statement();
+
+	int elseJump = emitJump(OP_JUMP);
+
+	patchJump(thenJump);
+	emitByte(OP_POP);
+
+	if (match(TOKEN_ELSE)) {
+		statement();
+	}
+	patchJump(elseJump);
+}
+
+static void and_(bool canAssign) {
+	(void)canAssign;
+	int endJump = emitJump(OP_JUMP_IF_FALSE);
+
+	emitByte(OP_POP);
+	parsePrecedence(PREC_AND);
+
+	patchJump(endJump);
+}
+
+static void or_(bool canAssign) {
+	(void)canAssign;
+	int elseJump = emitJump(OP_JUMP_IF_FALSE);
+	int endJump = emitJump(OP_JUMP);
+
+	patchJump(elseJump);
+	emitByte(OP_POP);
+
+	parsePrecedence(PREC_OR);
+	patchJump(endJump);
+}
+
+static void ternary(bool canAssign) {
+	(void)canAssign;
+	int thenJump = emitJump(OP_JUMP_IF_FALSE);
+	emitByte(OP_POP);
+
+	expression(); // then expression
+	consume(TOKEN_COLON, "Expect ':' after then branch of conditional operator.");
+
+	int elseJump = emitJump(OP_JUMP);
+	patchJump(thenJump);
+	emitByte(OP_POP);
+
+	parsePrecedence(PREC_ASSIGNMENT); // else expression (right-associative)
+	patchJump(elseJump);
+}
+
 static ParseRule rules[] = {
 	[TOKEN_LEFT_PAREN]    = {grouping, NULL,   PREC_NONE},
 	[TOKEN_RIGHT_PAREN]   = {NULL,     NULL,   PREC_NONE},
@@ -259,7 +470,7 @@ static ParseRule rules[] = {
 	[TOKEN_IDENTIFIER]    = {variable, NULL,   PREC_NONE},
 	[TOKEN_STRING]        = {string,   NULL,   PREC_NONE},
 	[TOKEN_NUMBER]        = {number,   NULL,   PREC_NONE},
-	[TOKEN_AND]           = {NULL,     NULL,   PREC_NONE},
+	[TOKEN_AND]           = {NULL,     and_,    PREC_AND},
 	[TOKEN_CLASS]         = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_ELSE]          = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_FALSE]         = {literal,  NULL,   PREC_NONE},
@@ -267,7 +478,7 @@ static ParseRule rules[] = {
 	[TOKEN_FUN]           = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_IF]            = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_NIL]           = {literal,  NULL,   PREC_NONE},
-	[TOKEN_OR]            = {NULL,     NULL,   PREC_NONE},
+	[TOKEN_OR]            = {NULL,     or_,     PREC_OR},
 	[TOKEN_PRINT]         = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_RETURN]        = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_SUPER]         = {NULL,     NULL,   PREC_NONE},
@@ -278,10 +489,15 @@ static ParseRule rules[] = {
 	[TOKEN_LET]           = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_ERROR]         = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_EOF]           = {NULL,     NULL,   PREC_NONE},
+	[TOKEN_QUESTION]      = {NULL,     ternary, PREC_ASSIGNMENT},
+	[TOKEN_COLON]         = {NULL,     NULL,   PREC_NONE},
+	[TOKEN_BREAK]		  = {NULL, 	   NULL,   PREC_NONE},
+	[TOKEN_CONTINUE] 	  = {NULL,     NULL,   PREC_NONE},
 };
 
 static void parsePrecedence(Precedence precedence) {
 	advance();
+
 	ParseFn prefixRule = getRule(parser.previous.type)->prefix;
 	if (prefixRule == NULL) {
 		error("Expect expression.");
@@ -310,29 +526,11 @@ static void expression(void) {
 	parsePrecedence(PREC_ASSIGNMENT);
 }
 
-static void synchronize(void) {
-	parser.panicMode = false;
-
-	while (parser.current.type != TOKEN_EOF) {
-		if (parser.previous.type == TOKEN_SEMICOLON) {
-			return;
-		}
-		switch (parser.current.type) {
-			case TOKEN_CLASS:
-			case TOKEN_FUN:
-			case TOKEN_LET:
-			case TOKEN_VAR:
-			case TOKEN_FOR:
-			case TOKEN_IF:
-			case TOKEN_WHILE:
-			case TOKEN_PRINT:
-			case TOKEN_RETURN:
-				return;
-			default:
-				; // Do nothing
-		}
-		advance();
+static void block(void) {
+	while (!check(TOKEN_RIGHT_BRACE) && !check(TOKEN_EOF)) {
+		declaration();
 	}
+	consume(TOKEN_RIGHT_BRACE, "Expect '}' after block.");
 }
 
 static void expressionStatement(void) {
@@ -355,16 +553,180 @@ static void varDeclaration(void) {
 	} else {
 		emitByte(OP_NIL);
 	}
-	consume(TOKEN_SEMICOLON, "Expect ';' after variable declaration.");
 
+	consume(TOKEN_SEMICOLON, "Expect ';' after variable declaration.");
 	defineVariable(global);
+}
+
+static void beginLoop(LoopContext* loop, int loopStart) {
+	loop->enclosing = currentLoop;
+	loop->loopStart = loopStart;
+	loop->scopeDepth = current->scopeDepth;
+	loop->breakCount = 0;
+	currentLoop = loop;
+}
+
+static void endLoop(void) {
+	for (int i = 0; i < currentLoop->breakCount; i++) {
+		patchJump(currentLoop->breaks[i]);
+	}
+	currentLoop = currentLoop->enclosing;
+}
+
+static void popLoopLocals(void) {
+	// Pop any locals declared inside blocks deeper than the loop's own scope
+	for (int i = current->localCount - 1;
+	     i >= 0 && current->locals[i].depth > currentLoop->scopeDepth;
+	     i--) {
+		emitByte(OP_POP);
+	}
+}
+
+static void breakStatement(void) {
+	if (currentLoop == NULL) {
+		error("Cannot use 'break' outside of a loop.");
+		return;
+	}
+	consume(TOKEN_SEMICOLON, "Expect ';' after 'break'.");
+
+	popLoopLocals();
+	if (currentLoop->breakCount == MAX_BREAKS) {
+		error("Too many 'break' statements in one loop.");
+		return;
+	}
+	currentLoop->breaks[currentLoop->breakCount++] = emitJump(OP_JUMP);
+}
+
+static void continueStatement(void) {
+	if (currentLoop == NULL) {
+		error("Cannot use 'continue' outside of a loop.");
+		return;
+	}
+	consume(TOKEN_SEMICOLON, "Expect ';' after 'continue'.");
+
+	popLoopLocals();
+	emitLoop(currentLoop->loopStart);
+}
+
+static void whileStatement(void) {
+	int loopStart = currentChunk()->count;
+	consume(TOKEN_LEFT_PAREN, "Expect '(' after 'while'.");
+	expression();
+	consume(TOKEN_RIGHT_PAREN, "Expect ')' after condition.");
+
+	int exitJump = emitJump(OP_JUMP_IF_FALSE);
+	emitByte(OP_POP);
+
+	LoopContext loop;
+	beginLoop(&loop, loopStart);
+	statement();
+
+	emitLoop(loopStart);
+
+	patchJump(exitJump);
+	emitByte(OP_POP);
+	endLoop();
+}
+
+static void forStatement(void) {
+	beginScope();
+	consume(TOKEN_LEFT_PAREN, "Expect '(' after 'for'.");
+
+	// 1. Initializer clause
+	if (match(TOKEN_SEMICOLON)) {
+		// No initializer
+	} else if (match(TOKEN_LET)) {
+		varDeclaration();
+	} else {
+		expressionStatement();
+	}
+
+	int loopStart = currentChunk()->count;
+
+	// 2. Condition clause
+	int exitJump = -1;
+	if (!match(TOKEN_SEMICOLON)) {
+		expression();
+		consume(TOKEN_SEMICOLON, "Expect ';' after loop condition.");
+
+		exitJump = emitJump(OP_JUMP_IF_FALSE);
+		emitByte(OP_POP);
+	}
+
+	// 3. Increment clause
+	if (!match(TOKEN_RIGHT_PAREN)) {
+		int bodyJump = emitJump(OP_JUMP);
+		int incrementStart = currentChunk()->count;
+		expression();
+		emitByte(OP_POP);
+		consume(TOKEN_RIGHT_PAREN, "Expect ')' after for clauses.");
+
+		emitLoop(loopStart);
+		loopStart = incrementStart;
+		patchJump(bodyJump);
+	}
+
+	LoopContext loop;
+	beginLoop(&loop, loopStart);
+	statement();
+
+	emitLoop(loopStart);
+
+	if (exitJump != -1) {
+		patchJump(exitJump);
+		emitByte(OP_POP);
+	}
+	endLoop();
+
+	endScope();
 }
 
 static void statement(void) {
 	if (match(TOKEN_PRINT)) {
 		printStatement();
+	} else if (match(TOKEN_FOR)) {
+		forStatement();
+	} else if (match(TOKEN_IF)) {
+		ifStatement();
+	} else if (match(TOKEN_WHILE)) {
+		whileStatement();
+	} else if (match(TOKEN_BREAK)) {
+		breakStatement();
+	} else if (match(TOKEN_CONTINUE)) {
+		continueStatement();
+	} else if (match(TOKEN_LEFT_BRACE)) {
+		beginScope();
+		block();
+		endScope();
 	} else {
 		expressionStatement();
+	}
+}
+
+static void synchronize(void) {
+	parser.panicMode = false;
+
+	while (parser.current.type != TOKEN_EOF) {
+		if (parser.previous.type == TOKEN_SEMICOLON) {
+			return;
+		}
+
+		switch (parser.current.type) {
+			case TOKEN_CLASS:
+			case TOKEN_FUN:
+			case TOKEN_LET:
+			case TOKEN_VAR:
+			case TOKEN_FOR:
+			case TOKEN_IF:
+			case TOKEN_WHILE:
+			case TOKEN_PRINT:
+			case TOKEN_RETURN:
+			return;
+			default:
+				; // Do nothing
+		}
+	
+		advance();
 	}
 }
 
@@ -381,9 +743,12 @@ static void declaration(void) {
 }
 
 bool compile(const char* source, Chunk* chunk) {
-	initLexer(source);
-	compilingChunk = chunk;
+	Compiler compiler;
+	initCompiler(&compiler);
 
+	initLexer(source);
+	
+	compilingChunk = chunk;
 	parser.hadError = false;
 	parser.panicMode = false;
 
@@ -392,5 +757,6 @@ bool compile(const char* source, Chunk* chunk) {
 		declaration();
 	}
 	endCompiler();
+
 	return !parser.hadError;
 }

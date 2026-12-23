@@ -137,6 +137,8 @@ static const Keyword keywords[] = {
 	{"var",    3, TOKEN_VAR},
 	{"while",  5, TOKEN_WHILE},
 	{"let",    3, TOKEN_LET},
+	{"break", 5, TOKEN_BREAK},
+	{"continue", 8, TOKEN_CONTINUE},
 };
 
 static TokenType identifierType(void) {
@@ -224,6 +226,8 @@ Token scanToken(void) {
 		case '/': return makeToken(TOKEN_SLASH);
 		case '*': return makeToken(TOKEN_STAR);
 		case '%': return makeToken(TOKEN_PERCENT);
+		case '?': return makeToken(TOKEN_QUESTION);
+		case ':': return makeToken(TOKEN_COLON);
 		case '!':
 			return makeToken(match('=') ? TOKEN_BANG_EQUAL : TOKEN_BANG);
 		case '=':

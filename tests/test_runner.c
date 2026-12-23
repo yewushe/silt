@@ -11,6 +11,6 @@ int main(void) {
     run_object_tests();
     run_table_tests();
     
-    printf("\nAll Milestone 1 & 2 tests passed!\n");
+    printf("\nAll tests passed!\n");
     return 0;
 }

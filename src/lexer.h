@@ -43,7 +43,11 @@ typedef enum {
 	TOKEN_WHILE,
 	TOKEN_ERROR,
 	TOKEN_EOF,
-	TOKEN_LET
+	TOKEN_LET,
+	TOKEN_QUESTION,
+	TOKEN_COLON,
+	TOKEN_BREAK,
+	TOKEN_CONTINUE,
 } TokenType;
 
 typedef struct {
