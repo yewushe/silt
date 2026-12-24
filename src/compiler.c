@@ -5,6 +5,7 @@
 #include "common.h"
 #include "compiler.h"
 #include "lexer.h"
+#include "memory.h"
 #include "object.h"
 
 #ifdef DEBUG_PRINT_CODE
@@ -543,13 +544,90 @@ static void call(bool canAssign) {
 	emitBytes(OP_CALL, argCount);
 }
 
+static void list(bool canAssign) {
+	(void)canAssign;
+	uint8_t itemCount = 0;
+	if (!check(TOKEN_RIGHT_BRACKET)) {
+		do {
+			if (check(TOKEN_RIGHT_BRACKET)) {
+				// Allow trailing comma: [1, 2, ]
+				break;
+			}
+			expression();
+			if (itemCount == 255) {
+				error("Cannot have more than 255 items in a list literal.");
+			}
+			itemCount++;
+		} while (match(TOKEN_COMMA));
+	}
+	consume(TOKEN_RIGHT_BRACKET, "Expect ']' after list elements.");
+	emitBytes(OP_BUILD_LIST, itemCount);
+}
+
+static void subscript(bool canAssign) {
+	expression();
+	consume(TOKEN_RIGHT_BRACKET, "Expect ']' after index.");
+
+	if (canAssign && match(TOKEN_EQUAL)) {
+		expression();
+		emitByte(OP_INDEX_SET);
+	} else {
+		emitByte(OP_INDEX_GET);
+	}
+}
+
+static void map(bool canAssign) {
+	(void)canAssign;
+	uint8_t pairCount = 0;
+	if (!check(TOKEN_RIGHT_BRACE)) {
+		do {
+			if (check(TOKEN_RIGHT_BRACE)) {
+				// Allow trailing comma: {a: 1, }
+				break;
+			}
+			if (match(TOKEN_STRING)) {
+				string(false);
+			} else if (match(TOKEN_IDENTIFIER)) {
+				emitConstant(OBJ_VAL(copyString(parser.previous.start,
+				                                 parser.previous.length)));
+			} else {
+				error("Expect string or identifier as map key.");
+				return;
+			}
+
+			consume(TOKEN_COLON, "Expect ':' after map key.");
+			expression();
+
+			if (pairCount == 255) {
+				error("Cannot have more than 255 entries in a map literal.");
+			}
+			pairCount++;
+		} while (match(TOKEN_COMMA));
+	}
+	consume(TOKEN_RIGHT_BRACE, "Expect '}' after map entries.");
+	emitBytes(OP_BUILD_MAP, pairCount);
+}
+
+static void dot(bool canAssign) {
+	consume(TOKEN_IDENTIFIER, "Expect property name after '.'.");
+	uint8_t nameConst = identifierConstant(&parser.previous);
+	emitBytes(OP_CONSTANT, nameConst);
+
+	if (canAssign && match(TOKEN_EQUAL)) {
+		expression();
+		emitByte(OP_INDEX_SET);
+	} else {
+		emitByte(OP_INDEX_GET);
+	}
+}
+
 static ParseRule rules[] = {
 	[TOKEN_LEFT_PAREN]    = {grouping, call,   PREC_CALL},
 	[TOKEN_RIGHT_PAREN]   = {NULL,     NULL,   PREC_NONE},
-	[TOKEN_LEFT_BRACE]    = {NULL,     NULL,   PREC_NONE},
+	[TOKEN_LEFT_BRACE]    = {map,      NULL,   PREC_NONE},
 	[TOKEN_RIGHT_BRACE]   = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_COMMA]         = {NULL,     NULL,   PREC_NONE},
-	[TOKEN_DOT]           = {NULL,     NULL,   PREC_NONE},
+	[TOKEN_DOT]           = {NULL,     dot,    PREC_CALL},
 	[TOKEN_MINUS]         = {unary,    binary, PREC_TERM},
 	[TOKEN_PLUS]          = {NULL,     binary, PREC_TERM},
 	[TOKEN_SEMICOLON]     = {NULL,     NULL,   PREC_NONE},
@@ -589,6 +667,9 @@ static ParseRule rules[] = {
 	[TOKEN_COLON]         = {NULL,     NULL,   PREC_NONE},
 	[TOKEN_BREAK]		  = {NULL, 	   NULL,   PREC_NONE},
 	[TOKEN_CONTINUE] 	  = {NULL,     NULL,   PREC_NONE},
+	[TOKEN_LEFT_BRACKET]  = {list,     subscript, PREC_CALL},
+	[TOKEN_RIGHT_BRACKET] = {NULL,     NULL,      PREC_NONE},
+
 };
 
 static void parsePrecedence(Precedence precedence) {
@@ -901,4 +982,12 @@ ObjFunction* compile(const char* source) {
 
 	ObjFunction* function = endCompiler();
 	return parser.hadError ? NULL : function;
+}
+
+void markCompilerRoots(void) {
+	Compiler* compiler = current;
+	while (compiler != NULL) {
+		markObject((Obj*)compiler->function);
+		compiler = compiler->enclosing;
+	}
 }

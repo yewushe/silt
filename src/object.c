@@ -13,8 +13,14 @@
 static Obj* allocateObject(size_t size, ObjType type) {
 	Obj* object = (Obj*)reallocate(NULL, 0, size);
 	object->type = type;
+	object->isMarked = false;
 	object->next = vm.objects;
 	vm.objects = object;
+
+#ifdef DEBUG_LOG_GC
+	printf("%p allocate %zu for %d\n", (void*)object, size, type);
+#endif
+
 	return object;
 }
 
@@ -32,7 +38,11 @@ static ObjString* allocateString(char* chars, int length, uint32_t hash) {
 	string->length = length;
 	string->chars = chars;
 	string->hash = hash;
+
+	push(OBJ_VAL(string));
 	tableSet(&vm.strings, string, NIL_VAL);
+	pop();
+
 	return string;
 }
 
@@ -95,6 +105,54 @@ ObjUpvalue* newUpvalue(Value* slot) {
 	return upvalue;
 }
 
+ObjList* newList(void) {
+	ObjList* list = ALLOCATE_OBJ(ObjList, OBJ_LIST);
+	list->count = 0;
+	list->capacity = 0;
+	list->items = NULL;
+	return list;
+}
+
+ObjMap* newMap(void) {
+	ObjMap* map = ALLOCATE_OBJ(ObjMap, OBJ_MAP);
+	initTable(&map->table);
+	return map;
+}
+
+void appendToList(ObjList* list, Value value) {
+	if (list->capacity < list->count + 1) {
+		int oldCapacity = list->capacity;
+		list->capacity = GROW_CAPACITY(oldCapacity);
+		list->items = GROW_ARRAY(Value, list->items, oldCapacity, list->capacity);
+	}
+	list->items[list->count] = value;
+	list->count++;
+}
+
+static void printMap(ObjMap* map) {
+	printf("{");
+	bool first = true;
+	for (int i = 0; i < map->table.capacity; i++) {
+		Entry* entry = &map->table.entries[i];
+		if (entry->key != NULL) {
+			if (!first) printf(", ");
+			printf("\"%s\": ", entry->key->chars);
+			printValue(entry->value);
+			first = false;
+		}
+	}
+	printf("}");
+}
+
+static void printList(ObjList* list) {
+	printf("[");
+	for (int i = 0; i < list->count; i++) {
+		if (i > 0) printf(", ");
+		printValue(list->items[i]);
+	}
+	printf("]");
+}
+
 static void printFunction(ObjFunction* function) {
 	if (function->name == NULL) {
 		printf("<script>");
@@ -119,6 +177,12 @@ void printObject(Value value) {
 		}	break;
 		case OBJ_UPVALUE: {
 			printf("upvalue");
+		} break;
+		case OBJ_LIST: {
+			printList(AS_LIST(value));
+		} break;
+		case OBJ_MAP: {
+			printMap(AS_MAP(value));
 		} break;
 	}
 }

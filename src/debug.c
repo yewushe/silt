@@ -136,6 +136,15 @@ int disassembleInstruction(Chunk* chunk, int offset) {
 		case OP_CLOSE_UPVALUE: {
 			return simpleInstruction("OP_CLOSE_UPVALUE", offset);
 		} break;
+		case OP_BUILD_LIST: {
+			return byteInstruction("OP_BUILD_LIST", chunk, offset);
+		} break;
+		case OP_INDEX_GET: {
+			return simpleInstruction("OP_INDEX_GET", offset);
+		} break;
+		case OP_INDEX_SET: {
+			return simpleInstruction("OP_INDEX_SET", offset);
+		} break;
 		case OP_CLOSURE: {
 			offset++;
 			uint8_t constant = chunk->code[offset++];
@@ -151,6 +160,9 @@ int disassembleInstruction(Chunk* chunk, int offset) {
 				       offset - 2, isLocal ? "local" : "upvalue", index);
 			}
 			return offset;
+		} break;
+		case OP_BUILD_MAP: {
+			return byteInstruction("OP_BUILD_MAP", chunk, offset);
 		} break;
 		default: {
 			printf("Unknown opcode %d\n", instruction);

@@ -24,6 +24,13 @@ typedef struct {
 	Table strings;
 	Obj* objects;
 	ObjUpvalue* openUpvalues;
+
+	int grayCount;
+	int grayCapacity;
+	Obj** grayStack;
+
+	size_t bytesAllocated;
+	size_t nextGC;
 } VM;
 
 typedef enum {
@@ -39,5 +46,6 @@ void freeVM(void);
 void push(Value value);
 Value pop(void);
 InterpretResult interpret(const char* source);
+InterpretResult interpretFunction(ObjFunction* function);
 
 #endif // VM_H

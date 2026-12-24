@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "common.h"
@@ -135,6 +136,25 @@ static void closeUpvalues(Value* last) {
 		upvalue->location = &upvalue->closed;
 		vm.openUpvalues = upvalue->next;
 	}
+}
+
+static bool isValidListIndex(ObjList* list, Value indexVal, int* outIndex) {
+	if (!IS_NUM(indexVal)) {
+		runtimeError("List index must be a number.");
+		return false;
+	}
+	double num = AS_NUM(indexVal);
+	if (floor(num) != num) {
+		runtimeError("List index must be an integer.");
+		return false;
+	}
+	int idx = (int)num;
+	if (idx < 0 || idx >= list->count) {
+		runtimeError("List index %d out of bounds for length %d.", idx, list->count);
+		return false;
+	}
+	*outIndex = idx;
+	return true;
 }
 
 static InterpretResult run(void) {
@@ -314,6 +334,91 @@ static InterpretResult run(void) {
 					}
 				}
 			} break;
+			case OP_BUILD_LIST: {
+				uint8_t itemCount = READ_BYTE();
+				ObjList* list = newList();
+				push(OBJ_VAL(list)); // Keep rooted during appendToList allocations
+				for (int i = itemCount; i >= 1; i--) {
+					appendToList(list, peek(i));
+				}
+				vm.stackTop -= itemCount + 1;
+				push(OBJ_VAL(list));
+			} break;
+			case OP_INDEX_GET: {
+				Value index = peek(0);
+				Value target = peek(1);
+				if (IS_LIST(target)) {
+					ObjList* list = AS_LIST(target);
+					int idx;
+					if (!isValidListIndex(list, index, &idx)) {
+						return INTERPRET_RUNTIME_ERROR;
+					}
+					pop();
+					pop();
+					push(list->items[idx]);
+				} else if (IS_MAP(target)) {
+					if (!IS_STRING(index)) {
+						runtimeError("Map key must be a string.");
+						return INTERPRET_RUNTIME_ERROR;
+					}
+					ObjMap* map = AS_MAP(target);
+					Value val = NIL_VAL;
+					tableGet(&map->table, AS_STRING(index), &val);
+					pop();
+					pop();
+					push(val);
+				} else {
+					runtimeError("Only lists and maps can be indexed.");
+					return INTERPRET_RUNTIME_ERROR;
+				}
+			} break;
+			case OP_INDEX_SET: {
+				Value val = peek(0);
+				Value index = peek(1);
+				Value target = peek(2);
+				if (IS_LIST(target)) {
+					ObjList* list = AS_LIST(target);
+					int idx;
+					if (!isValidListIndex(list, index, &idx)) {
+						return INTERPRET_RUNTIME_ERROR;
+					}
+					list->items[idx] = val;
+					pop();
+					pop();
+					pop();
+					push(val);
+				} else if (IS_MAP(target)) {
+					if (!IS_STRING(index)) {
+						runtimeError("Map key must be a string.");
+						return INTERPRET_RUNTIME_ERROR;
+					}
+					ObjMap* map = AS_MAP(target);
+					tableSet(&map->table, AS_STRING(index), val);
+					pop();
+					pop();
+					pop();
+					push(val);
+				} else {
+					runtimeError("Only lists and maps can be indexed.");
+					return INTERPRET_RUNTIME_ERROR;
+				}
+			} break;
+			case OP_BUILD_MAP: {
+				uint8_t pairCount = READ_BYTE();
+				ObjMap* map = newMap();
+				push(OBJ_VAL(map)); // Keep rooted during tableSet allocations
+				for (int i = pairCount; i >= 1; i--) {
+					Value keyVal = peek(i * 2);
+					Value val = peek(i * 2 - 1);
+					if (!IS_STRING(keyVal)) {
+						runtimeError("Map keys must be strings.");
+						return INTERPRET_RUNTIME_ERROR;
+					}
+					tableSet(&map->table, AS_STRING(keyVal), val);
+				}
+				vm.stackTop -= (pairCount * 2) + 1;
+				push(OBJ_VAL(map));
+			} break;
 			case OP_RETURN: {
 				Value result = pop();
 				closeUpvalues(frame->slots);
@@ -339,13 +444,20 @@ static InterpretResult run(void) {
 
 void initVM(void) {
 	resetStack();
+	vm.objects = NULL;
+	vm.bytesAllocated = 0;
+	vm.nextGC = 1024 * 1024;
+
+	vm.grayCount = 0;
+	vm.grayCapacity = 0;
+	vm.grayStack = NULL;
+
 	initTable(&vm.globals);
 	initTable(&vm.strings);
-	vm.objects = NULL;
 	registerNatives();
 }
 
-static void freeObject(Obj* object) {
+void freeObject(Obj* object) {
 	switch (object->type) {
 		case OBJ_STRING: {
 			ObjString* string = (ObjString*)object;
@@ -368,6 +480,16 @@ static void freeObject(Obj* object) {
 		case OBJ_UPVALUE: {
 			FREE(ObjUpvalue, object);
 		} break;
+		case OBJ_LIST: {
+			ObjList* list = (ObjList*)object;
+			FREE_ARRAY(Value, list->items, list->capacity);
+			FREE(ObjList, object);
+		} break;
+		case OBJ_MAP: {
+			ObjMap* map = (ObjMap*)object;
+			freeTable(&map->table);
+			FREE(ObjMap, object);
+		} break;
 	}
 }
 
@@ -382,6 +504,7 @@ void freeVM(void) {
 		object = next;
 	}
 	vm.objects = NULL;
+	free(vm.grayStack);
 }
 
 void push(Value value) {
@@ -394,8 +517,7 @@ Value pop(void) {
 	return *vm.stackTop;
 }
 
-InterpretResult interpret(const char* source) {
-	ObjFunction* function = compile(source);
+InterpretResult interpretFunction(ObjFunction* function) {
 	if (function == NULL) {
 		return INTERPRET_COMPILE_ERROR;
 	}
@@ -407,5 +529,14 @@ InterpretResult interpret(const char* source) {
 	call(closure, 0);
 
 	return run();
+}
+
+InterpretResult interpret(const char* source) {
+	ObjFunction* function = compile(source);
+	if (function == NULL) {
+		return INTERPRET_COMPILE_ERROR;
+	}
+
+	return interpretFunction(function);
 }
 

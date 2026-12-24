@@ -35,10 +35,63 @@ static Value printNative(int argCount, Value* args) {
 }
 
 static Value lenNative(int argCount, Value* args) {
-	if (argCount != 1 || !IS_STRING(args[0])) {
+	if (argCount != 1) return NIL_VAL;
+	if (IS_STRING(args[0])) return NUM_VAL((double)AS_STRING(args[0])->length);
+	if (IS_LIST(args[0])) return NUM_VAL((double)AS_LIST(args[0])->count);
+	if (IS_MAP(args[0])) return NUM_VAL((double)AS_MAP(args[0])->table.count);
+	return NIL_VAL;
+}
+
+static Value pushNative(int argCount, Value* args) {
+	if (argCount != 2 || !IS_LIST(args[0])) return NIL_VAL;
+	ObjList* list = AS_LIST(args[0]);
+	appendToList(list, args[1]);
+	return NUM_VAL((double)list->count);
+}
+
+static Value popNative(int argCount, Value* args) {
+	if (argCount != 1 || !IS_LIST(args[0])) return NIL_VAL;
+	ObjList* list = AS_LIST(args[0]);
+	if (list->count == 0) return NIL_VAL;
+	return list->items[--list->count];
+}
+
+static Value splitNative(int argCount, Value* args) {
+	if (argCount != 2 || !IS_STRING(args[0]) || !IS_STRING(args[1])) {
 		return NIL_VAL;
 	}
-	return NUM_VAL((double)AS_STRING(args[0])->length);
+	ObjString* str = AS_STRING(args[0]);
+	ObjString* delim = AS_STRING(args[1]);
+
+	ObjList* result = newList();
+	push(OBJ_VAL(result)); // Root list on VM stack during string allocations
+
+	if (delim->length == 0) {
+		for (int i = 0; i < str->length; i++) {
+			push(OBJ_VAL(copyString(str->chars + i, 1)));
+			appendToList(result, vm.stackTop[-1]);
+			pop();
+		}
+	} else {
+		const char* current = str->chars;
+		const char* end = str->chars + str->length;
+		while (current <= end) {
+			const char* match = strstr(current, delim->chars);
+			if (match == NULL) {
+				push(OBJ_VAL(copyString(current, (int)(end - current))));
+				appendToList(result, vm.stackTop[-1]);
+				pop();
+				break;
+			}
+			push(OBJ_VAL(copyString(current, (int)(match - current))));
+			appendToList(result, vm.stackTop[-1]);
+			pop();
+			current = match + delim->length;
+		}
+	}
+
+	pop(); // Pop result list
+	return OBJ_VAL(result);
 }
 
 static Value toNumNative(int argCount, Value* args) {
@@ -134,4 +187,7 @@ void registerNatives(void) {
 	defineNative("read_file",  readFileNative);
 	defineNative("write_file", writeFileNative);
 	defineNative("exit",       exitNative);
+	defineNative("push",       pushNative);
+	defineNative("pop",        popNative);
+	defineNative("split",      splitNative);
 }
