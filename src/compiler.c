@@ -952,12 +952,28 @@ static void synchronize(void) {
 	}
 }
 
-static void declaration(void) {
+static void importDeclaration(void) {
+	if (current->scopeDepth > 0) {
+		error("Can only use 'import' at the top level.");
+		return;
+	}
 
+	consume(TOKEN_STRING, "Expect file path string after 'import'.");
+	uint8_t pathConst = makeConstant(OBJ_VAL(copyString(
+		parser.previous.start + 1, parser.previous.length - 2)));
+
+	consume(TOKEN_SEMICOLON, "Expect ';' after import statement.");
+	emitBytes(OP_IMPORT, pathConst);
+	emitByte(OP_POP);
+}
+
+static void declaration(void) {
 	if (match(TOKEN_FUN)) { 
 		funDeclaration(); 
 	} else if (match(TOKEN_LET)) {
 		varDeclaration();
+	} else if (match(TOKEN_IMPORT)) {
+		importDeclaration();
 	} else {
 		statement();
 	}

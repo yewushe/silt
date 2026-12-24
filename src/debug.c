@@ -164,6 +164,9 @@ int disassembleInstruction(Chunk* chunk, int offset) {
 		case OP_BUILD_MAP: {
 			return byteInstruction("OP_BUILD_MAP", chunk, offset);
 		} break;
+		case OP_IMPORT: {
+			return constantInstruction("OP_IMPORT", chunk, offset);
+		} break;
 		default: {
 			printf("Unknown opcode %d\n", instruction);
 		}

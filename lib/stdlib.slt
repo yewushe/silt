@@ -1,0 +1,90 @@
+// ==========================================
+// Silt Standard Library (lib/stdlib.slt)
+// ==========================================
+
+fn map(list, fn_transform) {
+    let out = [];
+    for (let i = 0; i < len(list); i = i + 1) {
+        push(out, fn_transform(list[i]));
+    }
+    return out;
+}
+
+fn filter(list, fn_pred) {
+    let out = [];
+    for (let i = 0; i < len(list); i = i + 1) {
+        if (fn_pred(list[i])) {
+            push(out, list[i]);
+        }
+    }
+    return out;
+}
+
+fn reduce(list, fn_acc, initial) {
+    let acc = initial;
+    for (let i = 0; i < len(list); i = i + 1) {
+        acc = fn_acc(acc, list[i]);
+    }
+    return acc;
+}
+
+fn find(list, fn_pred) {
+    for (let i = 0; i < len(list); i = i + 1) {
+        if (fn_pred(list[i])) {
+            return list[i];
+        }
+    }
+    return nil;
+}
+
+fn contains(list, target) {
+    for (let i = 0; i < len(list); i = i + 1) {
+        if (list[i] == target) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn reverse(list) {
+    let out = [];
+    for (let i = len(list) - 1; i >= 0; i = i - 1) {
+        push(out, list[i]);
+    }
+    return out;
+}
+
+fn range(start, end) {
+    let out = [];
+    for (let i = start; i < end; i = i + 1) {
+        push(out, i);
+    }
+    return out;
+}
+
+fn join(list, delim) {
+    let result = "";
+    for (let i = 0; i < len(list); i = i + 1) {
+        if (i > 0) {
+            result = result + delim;
+        }
+        result = result + to_str(list[i]);
+    }
+    return result;
+}
+
+fn abs(n) {
+    return n < 0 ? -n : n;
+}
+
+fn min(a, b) {
+    return a < b ? a : b;
+}
+
+fn max(a, b) {
+    return a > b ? a : b;
+}
+
+fn clamp(val, low, high) {
+    return max(low, min(val, high));
+}

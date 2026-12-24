@@ -1,0 +1,43 @@
+import "lib/stdlib.slt";
+
+// Raw server log entries: "endpoint,status_code,latency_ms"
+let logs = [
+    "/api/login,200,45",
+    "/api/orders,500,820",
+    "/api/profile,200,32",
+    "/api/checkout,503,1450",
+    "/api/search,200,110"
+];
+
+fn parse_entry(line) {
+    let parts = split(trim(line), ",");
+    return {
+        endpoint: parts[0],
+        status: to_num(parts[1]),
+        latency: to_num(parts[2])
+    };
+}
+
+fn is_error(entry) {
+    return entry.status >= 500;
+}
+
+fn format_alert(entry) {
+    let capped = clamp(entry.latency, 0, 1000);
+    return entry.endpoint + " (HTTP " + to_str(entry.status) + ", " + to_str(capped) + "ms)";
+}
+
+fn sum_latency(acc, entry) {
+    return acc + entry.latency;
+}
+
+// Pipeline using stdlib functions
+let parsed = map(logs, parse_entry);
+let errors = filter(parsed, is_error);
+let alerts = map(errors, format_alert);
+let totalLatency = reduce(parsed, sum_latency, 0);
+
+print("=== Server Log Report ===");
+print("Total requests:", len(parsed));
+print("Total latency:", totalLatency, "ms");
+print("Failed endpoints:", join(alerts, " | "));

@@ -132,7 +132,8 @@ static bool validateBytecode(Chunk* chunk) {
 				break;
 
 			case OP_CONSTANT: case OP_DEFINE_GLOBAL: case OP_GET_GLOBAL:
-			case OP_SET_GLOBAL: {
+
+			case OP_SET_GLOBAL: case OP_IMPORT: {
 				if (ip >= chunk->count) return false;
 				uint8_t idx = chunk->code[ip++];
 				if (idx >= chunk->constants.count) return false;
