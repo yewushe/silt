@@ -47,6 +47,8 @@ typedef enum {
 	TOKEN_COLON,
 	TOKEN_BREAK,
 	TOKEN_CONTINUE,
+	TOKEN_LEFT_BRACKET,
+	TOKEN_RIGHT_BRACKET
 } TokenType;
 
 typedef struct {

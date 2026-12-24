@@ -227,6 +227,8 @@ Token scanToken(void) {
 		case '%': return makeToken(TOKEN_PERCENT);
 		case '?': return makeToken(TOKEN_QUESTION);
 		case ':': return makeToken(TOKEN_COLON);
+		case '[': return makeToken(TOKEN_LEFT_BRACKET);
+		case ']': return makeToken(TOKEN_RIGHT_BRACKET);
 		case '!':
 			return makeToken(match('=') ? TOKEN_BANG_EQUAL : TOKEN_BANG);
 		case '=':

@@ -2,8 +2,28 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "chunk.h"
 #include "common.h"
+#include "compiler.h"
+#include "debug.h"
 #include "vm.h"
+#include "serialize.h"
+
+static bool hasSuffix(const char* str, const char* suffix) {
+	size_t strLen = strlen(str);
+	size_t sufLen = strlen(suffix);
+	if (strLen < sufLen) return false;
+	return strcmp(str + (strLen - sufLen), suffix) == 0;
+}
+
+static void printUsage(void) {
+	fprintf(stderr,
+	        "Usage:\n"
+	        "  silt                            # Launch interactive REPL\n"
+	        "  silt <file.slt|file.sltc>       # Execute source or bytecode file\n"
+	        "  silt -c <in.slt> -o <out.sltc>  # Compile source to bytecode\n"
+	        "  silt -d <file.slt|file.sltc>    # Disassemble bytecode\n");
+}
 
 static void repl(void) {
 	char line[1024];
@@ -49,12 +69,56 @@ static char* readFile(const char* path) {
 }
 
 static void runFile(const char* path) {
+	if (hasSuffix(path, ".sltc")) {
+		ObjFunction* fn = readSltcFile(path);
+		if (fn == NULL) exit(65);
+		InterpretResult result = interpretFunction(fn);
+		if (result == INTERPRET_RUNTIME_ERROR) exit(70);
+		return;
+	}
+
 	char* source = readFile(path);
 	InterpretResult result = interpret(source);
 	free(source);
 
 	if (result == INTERPRET_COMPILE_ERROR) exit(65);
 	if (result == INTERPRET_RUNTIME_ERROR) exit(70);
+}
+
+static void compileFile(const char* inPath, const char* outPath) {
+	char* source = readFile(inPath);
+	ObjFunction* fn = compile(source);
+	free(source);
+
+	if (fn == NULL) exit(65);
+
+	push(OBJ_VAL(fn));
+	bool ok = writeSltcFile(outPath, fn);
+	pop();
+
+	if (!ok) exit(74);
+}
+
+static void disassembleFile(const char* path) {
+	ObjFunction* fn = NULL;
+	char* source = NULL;
+
+	if (hasSuffix(path, ".sltc")) {
+		fn = readSltcFile(path);
+		if (fn == NULL) exit(65);
+	} else {
+		source = readFile(path);
+		fn = compile(source);
+		if (fn == NULL) {
+			free(source);
+			exit(65);
+		}
+	}
+
+	push(OBJ_VAL(fn));
+	disassembleChunk(&fn->chunk, fn->name != NULL ? fn->name->chars : "<script>");
+	pop();
+	free(source);
 }
 
 int main(int argc, const char* argv[]) {
@@ -64,8 +128,13 @@ int main(int argc, const char* argv[]) {
 		repl();
 	} else if (argc == 2) {
 		runFile(argv[1]);
+	} else if (argc == 3 && strcmp(argv[1], "-d") == 0) {
+		disassembleFile(argv[2]);
+	} else if (argc == 5 && strcmp(argv[1], "-c") == 0 && strcmp(argv[3], "-o") == 0) {
+		compileFile(argv[2], argv[4]);
 	} else {
-		fprintf(stderr, "Usage: silt [path]\n");
+		printUsage();
+		freeVM();
 		exit(64);
 	}
 
