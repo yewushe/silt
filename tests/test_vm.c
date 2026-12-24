@@ -73,6 +73,42 @@ void run_vm_tests(void) {
         "notFn();",
         output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
 
+    // 7. Lists: literals, indexing, mutation, push, pop, split, len
+    assert(runAndCapture(
+        "let nums = [10, 20, 30,];" // trailing comma allowed
+        "nums[1] = 25;"
+        "push(nums, 40);"
+        "print(nums[0], nums[1], len(nums));"
+        "print(pop(nums), len(nums));"
+        "let parts = split(\"a,b,c\", \",\");"
+        "print(len(parts), parts[2]);",
+        output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "10 25 4") != NULL);
+    assert(strstr(output, "40 3") != NULL);
+    assert(strstr(output, "3 c") != NULL);
+
+    // 8. List runtime errors: non-integer index & out-of-bounds
+    assert(runAndCapture(
+        "let a = [1, 2];"
+        "print(a[5]);",
+        output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
+
+    assert(runAndCapture(
+        "let a = [1, 2];"
+        "print(a[0.5]);",
+        output, sizeof(output)) == INTERPRET_RUNTIME_ERROR);
+
+    // 9. Maps: literals (ident & string keys), dot & bracket access/mutation, len
+    assert(runAndCapture(
+        "let user = { name: \"Alice\", \"role\": \"admin\", };"
+        "user.age = 30;"
+        "user[\"role\"] = \"owner\";"
+        "print(user.name, user[\"age\"], user.role, len(user));"
+        "print(user.missing == nil);",
+        output, sizeof(output)) == INTERPRET_OK);
+    assert(strstr(output, "Alice 30 owner 3") != NULL);
+    assert(strstr(output, "true") != NULL);
+
     freeVM();
     printf("[PASS] vm.c\n");
 }
