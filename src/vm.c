@@ -11,6 +11,7 @@
 #include "compiler.h"
 #include "memory.h"
 #include "object.h"
+#include "serialize.h"
 
 VM vm;
 
@@ -155,6 +156,30 @@ static bool isValidListIndex(ObjList* list, Value indexVal, int* outIndex) {
 	}
 	*outIndex = idx;
 	return true;
+}
+
+static char* readImportSource(const char* path) {
+	FILE* file = fopen(path, "rb");
+	if (file == NULL) return NULL;
+
+	fseek(file, 0L, SEEK_END);
+	long size = ftell(file);
+	if (size < 0) {
+		fclose(file);
+		return NULL;
+	}
+	rewind(file);
+
+	char* buffer = (char*)malloc((size_t)size + 1);
+	if (buffer == NULL) {
+		fclose(file);
+		return NULL;
+	}
+
+	size_t bytesRead = fread(buffer, 1, (size_t)size, file);
+	fclose(file);
+	buffer[bytesRead] = '\0';
+	return buffer;
 }
 
 static InterpretResult run(void) {
@@ -419,6 +444,47 @@ static InterpretResult run(void) {
 				vm.stackTop -= (pairCount * 2) + 1;
 				push(OBJ_VAL(map));
 			} break;
+			case OP_IMPORT: {
+				ObjString* path = READ_STRING();
+				Value dummy;
+				if (tableGet(&vm.imported, path, &dummy)) {
+					push(NIL_VAL); // Keep stack balanced for trailing OP_POP
+					break;
+				}
+
+				tableSet(&vm.imported, path, BOOL_VAL(true));
+
+				ObjFunction* fn = NULL;
+				size_t len = (size_t)path->length;
+				if (len >= 5 && strcmp(path->chars + len - 5, ".sltc") == 0) {
+					fn = readSltcFile(path->chars);
+					if (fn == NULL) {
+						runtimeError("Could not load compiled module '%s'.", path->chars);
+						return INTERPRET_RUNTIME_ERROR;
+					}
+				} else {
+					char* source = readImportSource(path->chars);
+					if (source == NULL) {
+						runtimeError("Could not open imported file '%s'.", path->chars);
+						return INTERPRET_RUNTIME_ERROR;
+					}
+					fn = compile(source);
+					free(source);
+					if (fn == NULL) {
+						runtimeError("Compile error in imported file '%s'.", path->chars);
+						return INTERPRET_RUNTIME_ERROR;
+					}
+				}
+
+				push(OBJ_VAL(fn));
+				ObjClosure* closure = newClosure(fn);
+				pop();
+				push(OBJ_VAL(closure));
+				if (!call(closure, 0)) {
+					return INTERPRET_RUNTIME_ERROR;
+				}
+				frame = &vm.frames[vm.frameCount - 1];
+			} break;
 			case OP_RETURN: {
 				Value result = pop();
 				closeUpvalues(frame->slots);
@@ -454,6 +520,7 @@ void initVM(void) {
 
 	initTable(&vm.globals);
 	initTable(&vm.strings);
+	initTable(&vm.imported);
 	registerNatives();
 }
 
@@ -496,6 +563,7 @@ void freeObject(Obj* object) {
 void freeVM(void) {
 	freeTable(&vm.globals);
 	freeTable(&vm.strings);
+	freeTable(&vm.imported);
 
 	Obj* object = vm.objects;
 	while (object != NULL) {

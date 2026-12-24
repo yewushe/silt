@@ -122,6 +122,7 @@ static void markRoots(void) {
     }
 
     markTable(&vm.globals);
+    markTable(&vm.imported);
     markCompilerRoots();
 }
 

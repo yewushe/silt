@@ -138,6 +138,7 @@ static const Keyword keywords[] = {
 	{"let",    3, TOKEN_LET},
 	{"break", 5, TOKEN_BREAK},
 	{"continue", 8, TOKEN_CONTINUE},
+	{"import",   6, TOKEN_IMPORT},
 };
 
 static TokenType identifierType(void) {

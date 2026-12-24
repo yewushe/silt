@@ -22,6 +22,7 @@ typedef struct {
 	Value* stackTop;
 	Table globals;
 	Table strings;
+	Table imported;
 	Obj* objects;
 	ObjUpvalue* openUpvalues;
 

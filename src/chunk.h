@@ -38,6 +38,7 @@ typedef enum {
 	OP_BUILD_MAP,
 	OP_INDEX_GET,
 	OP_INDEX_SET,
+	OP_IMPORT,
 } OpCode;
 
 typedef struct {
